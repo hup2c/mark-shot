@@ -241,6 +241,11 @@ pub(super) fn move_toolbar(state: &mut EditorState, dirty: &mut u32) {
     };
     let monitor = state.input.pointer.monitor_idx;
     let bounds = state.placements[monitor].size;
+    let min_y = if state.image_window.enabled {
+        crate::ui::image_window::layout::bar_height()
+    } else {
+        8.0
+    };
     let toolbar = if secondary {
         &mut state.action_toolbar
     } else {
@@ -257,7 +262,7 @@ pub(super) fn move_toolbar(state: &mut EditorState, dirty: &mut u32) {
         (state.input.pointer.local.0 as f32 - offset.0)
             .clamp(8.0, (bounds.0 as f32 - toolbar.size.0 - 8.0).max(8.0)),
         (state.input.pointer.local.1 as f32 - offset.1)
-            .clamp(8.0, (bounds.1 as f32 - toolbar.size.1 - 8.0).max(8.0)),
+            .clamp(min_y, (bounds.1 as f32 - toolbar.size.1 - 8.0).max(min_y)),
     ));
     toolbar.position = toolbar.user_position.unwrap();
     toolbar.render_pos = toolbar.position;

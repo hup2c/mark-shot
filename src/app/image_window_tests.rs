@@ -2,9 +2,9 @@
 
 use super::*;
 
-/// 【图片窗口测试】【单行布局】启用图片窗口后工具栏与窗口按钮共用一行，图片视口只为合并栏留白
+/// 【图片窗口测试】【细标题栏】窗口只保留细标题栏，标注工具栏浮动在标题栏下方，图片视口从标题栏下开始
 #[test]
-fn image_window_reserves_chrome_and_keeps_all_tools_on_one_row() {
+fn image_window_uses_slim_titlebar_with_floating_toolbar() {
     let mut state = crate::app::input::tests::editor();
     let minimum = layout::minimum();
     let size = (minimum.0.max(900), minimum.1.max(600));
@@ -13,39 +13,31 @@ fn image_window_reserves_chrome_and_keeps_all_tools_on_one_row() {
         layout::viewport(size),
     );
     state.image_window.enabled = true;
-    state.fullscreen_scope = true;
     state.selection.zone = Some(state.file_canvas.as_ref().unwrap().viewport);
     resize(&mut state, size, None, &mut 0);
     let cells = &state.toolbar.cells;
     assert!(cells.iter().all(|cell| cell.top() == cells[0].top()));
     assert!(state.toolbar.size.0 + 16.0 <= size.0 as f32);
-    assert!(state.toolbar.window_bar);
+    assert!(!state.toolbar.window_bar);
+    let bar = crate::ui::image_window::layout::bar_height();
     assert_eq!(state.toolbar.position, layout::toolbar_position());
-    let bar = crate::ui::image_window::layout::bar_height(state.toolbar.size.1);
+    assert!(state.toolbar.position.1 >= bar);
+    assert_eq!(
+        state.action_toolbar.position,
+        layout::action_position(
+            (size.0 as f32, size.1 as f32),
+            state.toolbar.size,
+            state.action_toolbar.size
+        )
+    );
     let minimize = crate::ui::image_window::layout::button(size, bar, 2);
-    assert!(state.toolbar.position.0 + state.toolbar.size.0 < minimize.left());
     assert_eq!(minimize.top() + minimize.height() * 0.5, bar * 0.5);
     let viewport = state.navigation.window.unwrap();
     assert_eq!(viewport.top(), bar);
-    assert!(
-        !state
-            .toolbar
-            .items
-            .contains(&crate::ui::toolbar::ToolbarItem::Button(
-                crate::ui::toolbar::ToolbarButton::Cancel
-            ))
-    );
-    assert_eq!(minimize.height(), state.toolbar.button_size());
     crate::ui::image_window::draw(&mut state, 0);
-    let edge = (state.toolbar.position.0 + state.toolbar.size.0 - 1.0).round() as u32;
-    assert_eq!(
-        state.canvas[0].pixel(edge, (bar * 0.5) as u32),
-        state.canvas[0].pixel(edge + 6, (bar * 0.5) as u32),
-        "embedded toolbar must not retain a separate panel border"
-    );
 }
 
-/// 【图片窗口测试】【工具输入】顶部工具按钮仍切换绘图工具，右侧窗口按钮独立执行，空白握柄只请求窗口移动
+/// 【图片窗口测试】【工具输入】浮动工具按钮仍切换绘图工具，右侧窗口按钮独立执行，标题栏空白只请求窗口移动
 #[test]
 fn merged_bar_routes_tools_window_controls_and_drag_separately() {
     use crate::{
@@ -63,7 +55,6 @@ fn merged_bar_routes_tools_window_controls_and_drag_separately() {
         layout::viewport(size),
     );
     state.image_window.enabled = true;
-    state.fullscreen_scope = true;
     state.selection.zone = Some(state.file_canvas.as_ref().unwrap().viewport);
     resize(&mut state, size, None, &mut 0);
     let index = state
@@ -93,7 +84,7 @@ fn merged_bar_routes_tools_window_controls_and_drag_separately() {
     crate::app::input::handle_pointer_button(&mut state, MouseButton::Left, false, &mut 0);
     assert_eq!(state.selected_tool, crate::tools::Tool::Rectangle);
     assert!(state.image_window.action.is_none());
-    let height = bar::bar_height(state.toolbar.size.1);
+    let height = bar::bar_height();
     for (index, hit, action) in [
         (
             1,

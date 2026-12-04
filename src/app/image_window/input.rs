@@ -14,19 +14,13 @@ fn size(state: &EditorState) -> (u32, u32) {
     )
 }
 
-/// 【图片窗口】【合并栏命中】按state返回窗口操作，工具按钮内部交给工具输入处理
+/// 【图片窗口】【标题栏命中】按state返回窗口操作，浮动工具栏点击交给正常面板输入
 pub(crate) fn hit(state: &EditorState) -> Option<Hit> {
-    let point = state.input.pointer.local;
-    let hit = image_window::layout::hit(
+    image_window::layout::hit(
         size(state),
-        image_window::layout::bar_height(state.toolbar.size.1),
-        point,
-    );
-    if hit == Some(Hit::Move) && state.toolbar.hit_test(point).1.is_some() {
-        None
-    } else {
-        hit
-    }
+        image_window::layout::bar_height(),
+        state.input.pointer.local,
+    )
 }
 
 /// 【图片窗口】【指针反馈】按 state 更新窗口按钮悬停，dirty 返回重绘；返回是否阻止画布处理
@@ -70,10 +64,7 @@ pub(crate) fn button(
     if canvas_gesture(state) {
         return false;
     }
-    let mut hit = hit(state);
-    if hit.is_none() && state.toolbar.hit_test(state.input.pointer.local) == (true, None) {
-        hit = Some(Hit::Move);
-    }
+    let hit = hit(state);
     if button != MouseButton::Left {
         return pressed && hit.is_some();
     }

@@ -33,7 +33,7 @@ pub fn update_toolbar(state: &mut EditorState, dirty: &mut u32) {
     let side_bounds = state.placements[side_monitor].size;
     let hidden = state.ui_hidden
         || (!state.image_window.enabled && (state.selection.zone.is_none() || state.tool_active));
-    state.toolbar.window_bar = state.image_window.enabled;
+    state.toolbar.window_bar = false;
     let old_main = state.toolbar.rect();
     let old_main_monitor = state.toolbar.monitor_idx;
     let old_side = state.action_toolbar.rect();
@@ -45,12 +45,7 @@ pub fn update_toolbar(state: &mut EditorState, dirty: &mut u32) {
         state.toolbar.marker_filled = state.tool_settings.marker_filled;
         state.toolbar.dirty = true;
     }
-    let main_layout = if state.image_window.enabled {
-        state.toolbar.orientation = crate::ui::toolbar::Orientation::Horizontal;
-        state.toolbar.arrange((100_000.0, available.1))
-    } else {
-        state.toolbar.arrange(available)
-    };
+    let main_layout = state.toolbar.arrange(available);
     let side_layout = state
         .action_toolbar
         .arrange((side_bounds.0 as f32 - 16.0, side_bounds.1 as f32 - 16.0));
@@ -68,7 +63,10 @@ pub fn update_toolbar(state: &mut EditorState, dirty: &mut u32) {
         )
     });
     let main_position = if state.image_window.enabled {
-        super::super::image_window::layout::toolbar_position()
+        state
+            .toolbar
+            .user_position
+            .unwrap_or_else(super::super::image_window::layout::toolbar_position)
     } else {
         dock_positions
             .map(|positions| positions.0)
@@ -94,27 +92,50 @@ pub fn update_toolbar(state: &mut EditorState, dirty: &mut u32) {
                 )
             })
     };
-    place(&mut state.toolbar, monitor, main_position, bounds, hidden);
-    let side_position = dock_positions
-        .map(|positions| positions.1)
-        .or(state.action_toolbar.user_position)
-        .unwrap_or_else(|| {
-            let rect = selection.unwrap_or_else(|| {
-                Rect::from_xywh(0.0, 0.0, bounds.0 as f32, bounds.1 as f32).unwrap()
-            });
-            side_position(
-                rect,
-                state.toolbar.rect(),
-                state.action_toolbar.size,
+    let top = if state.image_window.enabled {
+        crate::ui::image_window::layout::bar_height()
+    } else {
+        8.0
+    };
+    place(
+        &mut state.toolbar,
+        monitor,
+        main_position,
+        bounds,
+        hidden,
+        top,
+    );
+    let side_position = if state.image_window.enabled {
+        state.action_toolbar.user_position.unwrap_or_else(|| {
+            super::super::image_window::layout::action_position(
                 (bounds.0 as f32, bounds.1 as f32),
+                state.toolbar.size,
+                state.action_toolbar.size,
             )
-        });
+        })
+    } else {
+        dock_positions
+            .map(|positions| positions.1)
+            .or(state.action_toolbar.user_position)
+            .unwrap_or_else(|| {
+                let rect = selection.unwrap_or_else(|| {
+                    Rect::from_xywh(0.0, 0.0, bounds.0 as f32, bounds.1 as f32).unwrap()
+                });
+                side_position(
+                    rect,
+                    state.toolbar.rect(),
+                    state.action_toolbar.size,
+                    (bounds.0 as f32, bounds.1 as f32),
+                )
+            })
+    };
     place(
         &mut state.action_toolbar,
         side_monitor,
         side_position,
         side_bounds,
         hidden || state.fullscreen_scope,
+        top,
     );
     let undo = !state.undo_stack.is_empty();
     let redo = !state.redo_stack.is_empty();
@@ -193,21 +214,17 @@ pub(crate) fn configure(
         (&mut state.toolbar, profile),
         (&mut state.action_toolbar, Profile::Actions),
     ] {
-        let items = if state.image_window.enabled && profile == Profile::Fullscreen {
-            super::super::image_window::layout::toolbar_items(config)
-        } else {
-            profile
-                .items(config)
-                .iter()
-                .copied()
-                .filter(|item| {
-                    !matches!(
-                        item,
-                        ToolbarItem::Button(ToolbarButton::Tool(crate::tools::Tool::Recording))
-                    ) || (state.capture_start.recording_controls && state.file_canvas.is_none())
-                })
-                .collect::<Vec<_>>()
-        };
+        let items = profile
+            .items(config)
+            .iter()
+            .copied()
+            .filter(|item| {
+                !matches!(
+                    item,
+                    ToolbarItem::Button(ToolbarButton::Tool(crate::tools::Tool::Recording))
+                ) || (state.capture_start.recording_controls && state.file_canvas.is_none())
+            })
+            .collect::<Vec<_>>();
         if toolbar.items != items || toolbar.profile != profile || reset {
             toolbar.items = items.clone();
             toolbar.profile = profile;
@@ -264,29 +281,24 @@ fn disable(toolbar: &mut Toolbar, undo: bool, redo: bool, clear: bool, busy: boo
     }
 }
 
-/// 【截图工具栏】【位置设置】按 bounds 限制 toolbar 的 position，更新 monitor 和 hidden，无返回值
+/// 【截图工具栏】【位置设置】按 bounds 与顶部下限 top 限制 toolbar 的 position，更新 monitor 和 hidden，无返回值
 fn place(
     toolbar: &mut Toolbar,
     monitor: usize,
     position: (f32, f32),
     bounds: (i32, i32),
     hidden: bool,
+    top: f32,
 ) {
     // 1. 【截图工具栏】【边界收敛】手动放置后尺寸仍可能变化，按本栏显示器重新限制整个矩形
-    let inset = if toolbar.window_bar {
-        crate::ui::image_window::layout::BAR_INSET
-    } else {
-        8.0
-    };
-    let vertical_inset = if toolbar.window_bar { 0.0 } else { inset };
+    let inset = 8.0;
     let position = (
         position
             .0
             .clamp(inset, (bounds.0 as f32 - toolbar.size.0 - inset).max(inset)),
-        position.1.clamp(
-            vertical_inset,
-            (bounds.1 as f32 - toolbar.size.1 - vertical_inset).max(vertical_inset),
-        ),
+        position
+            .1
+            .clamp(top, (bounds.1 as f32 - toolbar.size.1 - inset).max(top)),
     );
     if toolbar.user_position.is_some() {
         toolbar.user_position = Some(position);
